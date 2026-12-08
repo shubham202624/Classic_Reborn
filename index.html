@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Purana Geet: old song enhancer</title>
+<meta name="claude:search" content="An audio tool for improving old Hindi songs. Load a song file, adjust noise, hum, tone and loudness sliders, compare before and after, and save a WAV. Styled like a vintage radio with a live spectrum display.">
+<link href="https://fonts.googleapis.com/css2?family=Yatra+One&family=Hind:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);--bg:#e6efec;--panel:#fff;--ink:#103b3a;--accent:#a8326b;--dial:#103b3a;--glow:#f2b632;color-scheme:light}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#0c2625;--panel:#143635;--ink:#e9f3ef;--accent:#f08abb;--dial:#061716;color-scheme:dark}}
+:root[data-theme=dark]{--bg:#0c2625;--panel:#143635;--ink:#e9f3ef;--accent:#f08abb;--dial:#061716;color-scheme:dark}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Hind,sans-serif}
+main{max-width:680px;margin:auto;padding:20px 16px}
+h1{font:400 2.4rem/1.2 'Yatra One',serif;margin:0 0 4px}
+canvas{width:100%;height:130px;background:var(--dial);border-radius:60px 60px 10px 10px;display:block;margin:14px 0}
+section{background:var(--panel);border-radius:10px;padding:14px;margin-top:12px}
+h2{font-size:1.05rem;margin:0 0 6px}
+label{display:grid;grid-template-columns:1fr 4.5em;margin:8px 0}
+label input{grid-column:1/-1;width:100%}output{text-align:right}
+input{accent-color:var(--accent)}
+button{font:600 1rem Hind,sans-serif;padding:8px 16px;border-radius:30px;border:2px solid var(--accent);background:none;color:var(--ink);cursor:pointer;margin:4px 4px 0 0}
+button[aria-pressed=true]{background:var(--accent);color:var(--panel)}button:disabled{opacity:.4}
+#seek{width:100%;margin-top:10px}
+</style></head><body><main>
+<h1>Purana Geet</h1>
+<div>Clean up and brighten old songs. Your file stays on your device.</div>
+<canvas id="cv" width="680" height="130" aria-label="Sound spectrum"></canvas>
+<input type="file" id="file" accept="audio/*" aria-label="Choose a song">
+<div id="msg" role="status">Choose a song to begin.</div>
+<input type="range" id="seek" min="0" max="1" step="0.1" value="0" aria-label="Song position">
+<button id="play" disabled>Play</button>
+<button id="ab" disabled aria-pressed="true">Enhancement on</button>
+<button id="save" disabled>Save as WAV</button>
+<div id="controls"></div>
+<button id="reset">Reset sliders</button>
+</main>
+<script>
+const $=i=>document.getElementById(i);
+// key, label, min, max, default, step, unit
+const groups={
+"Clean up":[["rumble","Remove rumble below",20,120,40,5,"Hz"],["hum","Remove 50 Hz hum",0,1,0,1,""],["hiss","Cut hiss above",5000,20000,14000,500,"Hz"]],
+"Tone":[["bass","Bass and dholak",-8,8,2,.5,"dB"],["mud","Muddiness",-8,4,-2,.5,"dB"],["voice","Vocal clarity",-6,8,2,.5,"dB"],["ess","Soften sharp ‘s’ region",-10,0,-2,.5,"dB"],["air","Sparkle",-6,8,1,.5,"dB"]],
+"Loudness and space":[["comp","Even out loud and soft",0,100,25,5,"%"],["wide","Stereo width",0,60,0,5,"%"],["vol","Volume",-6,12,2,.5,"dB"]]};
+const v={},defs=Object.values(groups).flat();
+for(const[name,list]of Object.entries(groups)){
+ const s=document.createElement("section");s.innerHTML="<h2>"+name+"</h2>";
+ for(const[k,t,a,b,d,st,u]of list){v[k]=d;
+  const l=document.createElement("label");
+  l.innerHTML=`<span>${t}</span><output></output><input type="range" id="${k}" min="${a}" max="${b}" step="${st}" value="${d}">`;
+  const show=()=>l.children[1].textContent=k=="hum"?(v[k]?"On":"Off"):v[k]+" "+u;
+  l.children[2].oninput=e=>{v[k]=+e.target.value;show();if(live)live.apply()};show();s.append(l)}
+ $("controls").append(s)}
+$("reset").onclick=()=>defs.forEach(d=>{const e=$(d[0]);e.value=d[4];e.oninput({target:e})});
+
+function chain(c,out,on){
+ const f=(type,freq,q=1)=>{const n=c.createBiquadFilter();n.type=type;n.frequency.value=freq;n.Q.value=q;return n};
+ const g=x=>{const n=c.createGain();n.gain.value=x;return n};
+ const hp=f("highpass",40,.7),h=[50,100,150].map(x=>f("peaking",x,25)),lp=f("lowpass",14000,.7),
+ bass=f("lowshelf",160),mud=f("peaking",320),voice=f("peaking",2500,.8),ess=f("peaking",6500,2),air=f("highshelf",8000),
+ comp=c.createDynamicsCompressor(),vol=g(1),delay=c.createDelay(),side=g(0),inv=g(0),merge=c.createChannelMerger(2),lim=c.createDynamicsCompressor(),input=g(1);
+ const list=[input,hp,...h,lp,bass,mud,voice,ess,air,comp,vol];
+ list.reduce((a,b)=>(a.connect(b),b));
+ // width: add a delayed copy to one side and subtract it from the other
+ const mono=g(1);mono.channelCount=1;mono.channelCountMode="explicit";
+ delay.delayTime.value=.012;vol.connect(mono);mono.connect(delay);delay.connect(side);delay.connect(inv);
+ const split=c.createChannelSplitter(2),st=g(1);st.channelCount=2;st.channelCountMode="explicit";
+ vol.connect(st);st.connect(split);split.connect(merge,0,0);split.connect(merge,1,1);
+ side.connect(merge,0,0);inv.connect(merge,0,1);
+ lim.threshold.value=-2;lim.ratio.value=20;lim.knee.value=0;lim.attack.value=.002;
+ const dry=g(0),wet=g(1);merge.connect(lim);lim.connect(wet);wet.connect(out);dry.connect(out);
+ const apply=()=>{
+  hp.frequency.value=v.rumble;h.forEach(n=>n.gain.value=v.hum?-24:0);lp.frequency.value=Math.min(v.hiss,c.sampleRate/2);
+  bass.gain.value=v.bass;mud.gain.value=v.mud;voice.gain.value=v.voice;ess.gain.value=v.ess;air.gain.value=v.air;
+  comp.threshold.value=-v.comp*.4;comp.ratio.value=1+v.comp/50;
+  vol.gain.value=10**(v.vol/20);side.gain.value=v.wide/200;inv.gain.value=-v.wide/200;
+  wet.gain.value=on()?1:0;dry.gain.value=on()?0:1};
+ apply();
+ return{apply,connect:src=>{src.connect(input);src.connect(dry)}};
+}
+
+let ctx,buf,src,live,an,pos=0,t0=0,playing=false,enhanced=true,name="song";
+const now=()=>playing?Math.min(pos+ctx.currentTime-t0,buf.duration):pos;
+function stop(){if(!playing)return;pos=now();playing=false;src.onended=null;src.stop();src.disconnect();$("play").textContent="Play"}
+function start(){
+ ctx.resume();src=ctx.createBufferSource();src.buffer=buf;live.connect(src);
+ if(pos>=buf.duration-.1)pos=0;
+ src.start(0,pos);t0=ctx.currentTime;playing=true;$("play").textContent="Pause";
+ src.onended=()=>{stop();pos=0}}
+$("file").onchange=async e=>{
+ const file=e.target.files[0];if(!file)return;
+ stop();$("msg").textContent="Loading…";
+ try{
+  if(!ctx){ctx=new AudioContext();an=ctx.createAnalyser();an.fftSize=256;an.connect(ctx.destination);live=chain(ctx,an,()=>enhanced);draw()}
+  buf=await ctx.decodeAudioData(await file.arrayBuffer());
+  pos=0;name=file.name.replace(/\.[^.]+$/,"");$("seek").max=buf.duration;
+  $("msg").textContent=file.name;["play","ab","save"].forEach(i=>$(i).disabled=false);
+ }catch(x){$("msg").textContent="This file could not be opened. Try an MP3 or WAV."}};
+$("play").onclick=()=>playing?stop():start();
+$("seek").onchange=e=>{const was=playing;stop();pos=+e.target.value;if(was)start()};
+$("ab").onclick=()=>{enhanced=!enhanced;live.apply();$("ab").setAttribute("aria-pressed",enhanced);$("ab").textContent=enhanced?"Enhancement on":"Original sound"};
+function draw(){
+ const c=$("cv").getContext("2d"),d=new Uint8Array(an.frequencyBinCount);
+ an.getByteFrequencyData(d);c.clearRect(0,0,680,130);c.fillStyle="#f2b632";
+ for(let i=0;i<64;i++)c.fillRect(20+i*10,130-d[i]*.4,6,d[i]*.4);
+ if(buf&&document.activeElement!==$("seek"))$("seek").value=now();
+ requestAnimationFrame(draw)}
+function wav(b){
+ let peak=0;const ch=[b.getChannelData(0),b.getChannelData(1)];
+ for(const c of ch)for(const x of c)peak=Math.max(peak,Math.abs(x));
+ const k=peak?.89/peak:1,n=b.length*4,d=new DataView(new ArrayBuffer(44+n));
+ const s=(o,t)=>[...t].forEach((x,i)=>d.setUint8(o+i,x.charCodeAt(0)));
+ s(0,"RIFF");d.setUint32(4,36+n,true);s(8,"WAVEfmt ");d.setUint32(16,16,true);d.setUint16(20,1,true);d.setUint16(22,2,true);
+ d.setUint32(24,b.sampleRate,true);d.setUint32(28,b.sampleRate*4,true);d.setUint16(32,4,true);d.setUint16(34,16,true);s(36,"data");d.setUint32(40,n,true);
+ for(let i=0,o=44;i<b.length;i++)for(const c of ch){d.setInt16(o,c[i]*k*32767,true);o+=2}
+ return new Blob([d],{type:"audio/wav"})}
+const dl=window.claude?.use?window.claude.use("downloads"):Promise.resolve(null);
+$("save").onclick=async()=>{
+ $("save").disabled=true;$("msg").textContent="Preparing your file…";
+ try{
+  const off=new OfflineAudioContext(2,buf.length,buf.sampleRate),s=off.createBufferSource();s.buffer=buf;
+  chain(off,off.destination,()=>true).connect(s);s.start();
+  const data=wav(await off.startRendering()),filename=name+"-enhanced.wav",d=await dl;
+  if(d)await d.save({filename,data});
+  else if(!window.claude){const a=document.createElement("a");a.href=URL.createObjectURL(data);a.download=filename;a.click()}
+  else throw 0;
+  $("msg").textContent="Saved "+filename;
+ }catch(x){$("msg").textContent="The file was not saved. Try again, or use a shorter song."}
+ $("save").disabled=false};
+</script></body></html>
